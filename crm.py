@@ -22,6 +22,7 @@ DATA_FILE = "crm_data.json"
 UPLOAD_DIR = "uploads"
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
+
 # ---------------------------
 # HELPERS
 # ---------------------------
@@ -146,13 +147,13 @@ apply_custom_css()
 # ---------------------------
 # PAGES
 # ---------------------------
-
 def login_page():
     db_local = load_data()
     st.markdown('<div style="margin-top:40px;"></div>', unsafe_allow_html=True)
     col1, col_div, col2 = st.columns([1, 0.02, 3], gap="large")
     with col1:
-        st.markdown('<div style="font-size:1.4rem; font-weight:700; color:#1e293b;">🔐 Sign In</div>', unsafe_allow_html=True)
+        st.markdown('<div style="font-size:1.4rem; font-weight:700; color:#1e293b;">🔐 Sign In</div>',
+                    unsafe_allow_html=True)
         username = st.text_input("👤 Username", placeholder="Enter username", key="login_username")
         password = st.text_input("🔒 Password", type="password", placeholder="Enter password", key="login_password")
         if st.button("Sign In", key="login_btn"):
@@ -163,7 +164,10 @@ def login_page():
                     st.session_state.logged_in = True
                     st.session_state.user = user_data
                     st.toast(f"✅ Welcome, {username}!", icon="🎉")
-                    st.experimental_rerun()
+                    try:
+                        st.rerun()
+                    except AttributeError:
+                        st.experimental_rerun()
                 else:
                     st.error("❌ Invalid password.")
             else:
@@ -174,6 +178,11 @@ def login_page():
         st.subheader("CRM System")
         dashboard_text = db_local.get("dashboard", {}).get("text", "Welcome to CRM System. Please login to continue.")
         st.markdown(f'<div style="color:#475569; font-size:15px;">{dashboard_text}</div>', unsafe_allow_html=True)
+
+        # Display dashboard image if uploaded
+        dashboard_img_path = db_local.get("dashboard", {}).get("image_path")
+        if dashboard_img_path and os.path.exists(dashboard_img_path):
+            st.image(dashboard_img_path, use_column_width=True)
 
 
 def reports_page(db_local):
@@ -225,8 +234,11 @@ def create_agm_page(user, db_local):
         st.warning("Access denied. Admins only.")
         return
     st.header("👥 Create New AGM")
+
     new_username = st.text_input("AGM Username", placeholder="Enter unique username", key="create_agm_username")
     new_password = st.text_input("AGM Password", type="password", placeholder="Enter secure password (min 6 chars)", key="create_agm_password")
+    department = st.selectbox("Select Department", ["Sales", "MFI", "Recovery", "Legal"], key="agm_department")
+
     if st.button("✅ Create AGM", key="create_agm_btn"):
         if not new_username:
             st.error("❌ Username is required")
@@ -239,24 +251,37 @@ def create_agm_page(user, db_local):
                 "username": new_username,
                 "password": hash_password(new_password),
                 "role": "AGM",
+                "department": department,
                 "assigned_branches": [],
                 "created_by": user["username"],
                 "created_at": str(datetime.now())
             }
             if save_data(db_local):
-                st.success("✅ AGM created successfully!")
-                st.experimental_rerun()
+                st.success(f"✅ AGM ({department}) created successfully!")
+                try:
+                    st.rerun()
+                except AttributeError:
+                    st.experimental_rerun()
 
 
 def create_area_manager_page(user, db_local):
-    # Only AGM can create area managers
+    # Only AGM or Admin can create Area Managers
     if user.get("role") not in ["AGM", "admin"]:
         st.warning("Access denied. AGMs only.")
         return
+
     st.header("👥 Create New Area Manager")
     am_username = st.text_input("Area Manager Username", placeholder="Enter unique username", key="am_username")
     am_password = st.text_input("Password", type="password", placeholder="Enter secure password (min 6 chars)", key="am_password")
     am_branches = st.text_input("Assign Branches (comma-separated)", placeholder="e.g., Branch A, Branch B", key="am_branches")
+
+    # AGM’s department is fixed
+    if user.get("role") == "AGM":
+        department = user.get("department", "Unknown")
+        st.info(f"Department: {department} (auto-assigned)")
+    else:
+        department = st.selectbox("Select Department", ["Sales", "MFI", "Recovery", "Legal"], key="admin_am_department")
+
     if st.button("✅ Create Area Manager", key="am_create_btn"):
         if not am_username:
             st.error("❌ Username is required")
@@ -270,24 +295,37 @@ def create_area_manager_page(user, db_local):
                 "username": am_username,
                 "password": hash_password(am_password),
                 "role": "area_manager",
+                "department": department,
                 "assigned_branches": branches,
                 "created_by": user["username"],
                 "created_at": str(datetime.now())
             }
             if save_data(db_local):
-                st.success("✅ Area Manager created successfully!")
-                st.experimental_rerun()
+                st.success(f"✅ Area Manager ({department}) created successfully!")
+                try:
+                    st.rerun()
+                except AttributeError:
+                    st.experimental_rerun()
 
 
 def create_branch_user_page(user, db_local):
     st.header("👥 Create New Branch User")
     bu_username = st.text_input("Branch User Username", placeholder="Enter unique username", key="bu_username")
     bu_password = st.text_input("Password", type="password", placeholder="Enter secure password (min 6 chars)", key="bu_password")
+
+    # Department auto-assigned from creator
+    if user.get("role") in ["area_manager", "AGM"]:
+        department = user.get("department", "Unknown")
+        st.info(f"Department: {department} (auto-assigned)")
+    else:
+        department = st.selectbox("Select Department", ["Sales", "MFI", "Recovery", "Legal"], key="branch_department")
+
     if user.get("role") == "area_manager":
         options = [""] + user.get("assigned_branches", [])
         bu_branch = st.selectbox("Assign Branch", options=options, key="bu_branch_select")
     else:
         bu_branch = st.text_input("Assign Branch", placeholder="Enter branch name", key="bu_branch_input")
+
     if st.button("✅ Create Branch User", type="primary", key="bu_create_btn"):
         if not bu_username:
             st.error("❌ Username is required")
@@ -302,13 +340,17 @@ def create_branch_user_page(user, db_local):
                 "username": bu_username,
                 "password": hash_password(bu_password),
                 "role": "branch",
+                "department": department,
                 "assigned_branches": [bu_branch.strip()],
                 "created_by": user["username"],
                 "created_at": str(datetime.now())
             }
             if save_data(db_local):
-                st.success("✅ Branch User created successfully!")
-                st.experimental_rerun()
+                st.success(f"✅ Branch User ({department}) created successfully!")
+                try:
+                    st.rerun()
+                except AttributeError:
+                    st.experimental_rerun()
 
 
 def submit_customer_page(user, db_local):
@@ -361,7 +403,10 @@ def submit_customer_page(user, db_local):
             db_local["leads"] = leads
             if save_data(db_local):
                 st.success(f"✅ Lead submitted successfully! 🆔 Customer ID: {new_customer_id}")
-                st.experimental_rerun()
+                try:
+                    st.rerun()
+                except AttributeError:
+                    st.experimental_rerun()
 
 
 def activities_page(user, db_local):
@@ -414,7 +459,11 @@ def activities_page(user, db_local):
                     # store selection in session state to show edit form below
                     st.session_state["edit_lead_cid"] = cid
                     st.session_state["edit_lead_idx"] = idx
-                    st.experimental_rerun()
+                    try:
+                        st.rerun()
+                    except AttributeError:
+                        st.experimental_rerun()
+
                 if st.button("🗑️ Delete Lead", key=f"del_{cid}"):
                     data_now = load_data()
                     leads_now = data_now.get("leads", [])
@@ -433,7 +482,11 @@ def activities_page(user, db_local):
                     data_now["leads"] = leads_now
                     if save_data(data_now):
                         st.success(f"Lead {cid} deleted successfully!")
-                        st.experimental_rerun()
+                        try:
+                            st.rerun()
+                        except AttributeError:
+                            st.experimental_rerun()
+
     # If an edit was requested, show edit form
     if st.session_state.get("edit_lead_cid"):
         cid = st.session_state.get("edit_lead_cid")
@@ -491,7 +544,12 @@ def activities_page(user, db_local):
                             if save_data(data_now):
                                 st.success("✅ Lead updated successfully!")
                                 st.session_state.pop("edit_lead_cid", None)
-                                st.experimental_rerun()
+                                try:
+                                    st.rerun()
+                                except AttributeError:
+                                    st.experimental_rerun()
+
+
                     else:
                         # AGM and admin can edit any lead
                         leads_now[edit_index].update({
@@ -512,7 +570,10 @@ def activities_page(user, db_local):
                         if save_data(data_now):
                             st.success("✅ Lead updated successfully!")
                             st.session_state.pop("edit_lead_cid", None)
-                            st.experimental_rerun()
+                            try:
+                                st.rerun()
+                            except AttributeError:
+                                st.experimental_rerun()
 
 
 def settings_page(user, db_local):
@@ -536,7 +597,11 @@ def settings_page(user, db_local):
                 db_local["dashboard"]["image_path"] = None
                 if save_data(db_local):
                     st.success("✅ Dashboard image deleted successfully!")
-                    st.experimental_rerun()
+                    try:
+                        st.rerun()
+                    except AttributeError:
+                        st.experimental_rerun()
+
     if st.button("💾 Update Dashboard", type="primary", key="update_dashboard_btn"):
         db_local["dashboard"]["text"] = dashboard_text
         if dashboard_img:
@@ -546,7 +611,11 @@ def settings_page(user, db_local):
             db_local["dashboard"]["image_path"] = img_path
         if save_data(db_local):
             st.success("✅ Dashboard settings updated successfully!")
-            st.experimental_rerun()
+            try:
+                st.rerun()
+            except AttributeError:
+                st.experimental_rerun()
+
     st.subheader("📈 System Stats")
     total_customers = len(db_local.get("customers", {})) or len(db_local.get("leads", []))
     total_users = len(db_local.get("users", {}))
@@ -577,14 +646,23 @@ def settings_page(user, db_local):
                         db_local["users"][uname]["assigned_branches"] = [b.strip() for b in new_branches.split(",") if b.strip()]
                     if save_data(db_local):
                         st.success(f"✅ User {uname} updated successfully!")
-                        st.experimental_rerun()
+                        try:
+                            st.rerun()
+                        except AttributeError:
+                            st.experimental_rerun()
+
             if uname != "ADMIN":
                 if st.button(f"🗑️ Delete User {uname}", key=f"del_user_{uname}"):
                     try:
                         del db_local["users"][uname]
                         if save_data(db_local):
                             st.warning(f"⚠️ User {uname} deleted successfully!")
-                            st.experimental_rerun()
+                            try:
+                                st.rerun()
+                            except AttributeError:
+                                st.experimental_rerun()
+
+
                     except Exception as e:
                         st.error(f"❌ Error deleting user: {str(e)}")
 
@@ -603,7 +681,11 @@ def dashboard():
             if st.button("", key="logout_btn", help="Logout"):
                 st.session_state.logged_in = False
                 st.session_state.user = None
-                st.experimental_rerun()
+                try:
+                    st.rerun()
+                except AttributeError:
+                    st.experimental_rerun()
+
         st.markdown("---")
         if st.button("📝 Submit Customer Lead"):
             st.session_state.page = "submit_customer"
@@ -643,6 +725,7 @@ def dashboard():
         st.info("Page not found.")
     save_data(db_local)
 
+
 # ---------------------------
 # MAIN
 # ---------------------------
@@ -655,3 +738,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
