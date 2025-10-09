@@ -98,11 +98,19 @@ def generate_customer_id(leads_list):
 # ---------------------------
 # STATUS LABELS
 # ---------------------------
+# ---------------------------
+# STATUS LABELS (extended with Insurance)
+# ---------------------------
 status_labels = {
     "submitted": ("🔴 Submitted", "#ff6b6b"),
     "approved_by_area_manager": ("🟡 Area Manager Approved", "#ffd93d"),
     "approved_by_agm": ("🟢 AGM Approved", "#6bcf7f"),
+    # Insurance-specific statuses
+    "insurance_submitted": ("🔴 Insurance Submitted", "#ff6b6b"),
+    "insurance_approved_by_area_manager": ("🟡 Insurance - Area Manager Approved", "#ffd93d"),
+    "insurance_approved_by_agm": ("🟢 Insurance - AGM Approved", "#6bcf7f"),
 }
+
 
 # ---------------------------
 # INITIAL DB & ADMIN CREATION
@@ -237,7 +245,11 @@ def create_agm_page(user, db_local):
 
     new_username = st.text_input("AGM Username", placeholder="Enter unique username", key="create_agm_username")
     new_password = st.text_input("AGM Password", type="password", placeholder="Enter secure password (min 6 chars)", key="create_agm_password")
-    department = st.selectbox("Select Department", ["Sales", "MFI", "Recovery", "Legal"], key="agm_department")
+    department = st.selectbox(
+        "Select Department",
+        ["Sales", "MFI", "Recovery", "Legal", "Insurance"],
+        key="agm_department"
+    )
 
     if st.button("✅ Create AGM", key="create_agm_btn"):
         if not new_username:
@@ -280,7 +292,11 @@ def create_area_manager_page(user, db_local):
         department = user.get("department", "Unknown")
         st.info(f"Department: {department} (auto-assigned)")
     else:
-        department = st.selectbox("Select Department", ["Sales", "MFI", "Recovery", "Legal"], key="admin_am_department")
+        department = st.selectbox(
+            "Select Department",
+            ["Sales", "MFI", "Recovery", "Legal", "Insurance"],
+            key="agm_department"
+        )
 
     if st.button("✅ Create Area Manager", key="am_create_btn"):
         if not am_username:
@@ -318,7 +334,11 @@ def create_branch_user_page(user, db_local):
         department = user.get("department", "Unknown")
         st.info(f"Department: {department} (auto-assigned)")
     else:
-        department = st.selectbox("Select Department", ["Sales", "MFI", "Recovery", "Legal"], key="branch_department")
+        department = st.selectbox(
+            "Select Department",
+            ["Sales", "MFI", "Recovery", "Legal", "Insurance"],
+            key="agm_department"
+        )
 
     if user.get("role") == "area_manager":
         options = [""] + user.get("assigned_branches", [])
@@ -407,6 +427,51 @@ def submit_customer_page(user, db_local):
                     st.rerun()
                 except AttributeError:
                     st.experimental_rerun()
+def submit_insurance_page(user, db_local):
+    st.markdown('<h2 class="main-header">Submit Insurance Customer</h2>', unsafe_allow_html=True)
+    if "leads" not in db_local or not isinstance(db_local["leads"], list):
+        db_local["leads"] = []
+    leads = db_local["leads"]
+    new_customer_id = generate_customer_id(leads)
+
+    col1, col2 = st.columns(2)
+    with col1:
+        customer_name = st.text_input("Customer Name", key="ins_customer_name")
+        phone_number = st.text_input("Phone Number", key="ins_phone_number")
+    with col2:
+        aadhaar = st.text_input("Aadhaar Number", key="ins_aadhaar")
+        # optional: branch selection same as other page:
+        if user.get("role") == "branch":
+            branch_options = user.get("assigned_branches", []) or [""]
+            branch = st.selectbox("Branch", options=branch_options, index=0 if branch_options else 0, key="ins_branch")
+        else:
+            branch = st.selectbox("Branch", ["Branch A", "Branch B", "Branch C"], key="ins_branch")
+
+    submitted = st.button("Submit Insurance Customer", key="submit_insurance_lead")
+    if submitted:
+        if not customer_name or not phone_number or not aadhaar:
+            st.warning("Please fill Name, Phone Number and Aadhaar.")
+        else:
+            new_lead = {
+                "customer_id": new_customer_id,
+                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "branch": branch,
+                "staff_name": user.get("username", "unknown"),
+                "customer_name": customer_name,
+                "phone_number": phone_number,
+                "aadhaar": aadhaar,
+                "department": "Insurance",                     # important flag
+                "submitted_by": user.get("username", "unknown"),
+                "status": "insurance_submitted"               # insurance-specific status
+            }
+            leads.append(new_lead)
+            db_local["leads"] = leads
+            if save_data(db_local):
+                st.success(f"✅ Insurance customer submitted! 🆔 Customer ID: {new_customer_id}")
+                try:
+                    st.rerun()
+                except AttributeError:
+                    st.experimental_rerun()
 
 
 def activities_page(user, db_local):
@@ -415,16 +480,24 @@ def activities_page(user, db_local):
     if not isinstance(leads, list):
         leads = list(leads) if leads else []
         db_local["leads"] = leads
+
     # Role-based filtering
     if user.get("role") == "branch":
-        leads = [l for l in leads if l.get("submitted_by") == user.get("username") or l.get("branch") in user.get("assigned_branches", [])]
+        leads = [
+            l for l in leads
+            if l.get("submitted_by") == user.get("username")
+            or l.get("branch") in user.get("assigned_branches", [])
+        ]
     elif user.get("role") == "area_manager":
         leads = [l for l in leads if l.get("branch") in user.get("assigned_branches", [])]
     # admin and AGM see all
+
     if not leads:
         st.info("No leads available for your role.")
         return
+
     st.metric("📊 Total Leads", len(leads))
+
     if st.checkbox("Show table view"):
         table_rows = []
         for l in leads:
@@ -437,6 +510,7 @@ def activities_page(user, db_local):
                 "Timestamp": l.get("timestamp")
             })
         st.table(table_rows)
+
     for idx, l in enumerate(leads):
         cid = l.get("customer_id", f"IDX-{idx}")
         title = f"🆔 {cid} | 👤 {l.get('customer_name','N/A')} | 📞 {l.get('phone_number','N/A')} | 🏢 {l.get('branch','Unassigned')}"
@@ -454,9 +528,9 @@ def activities_page(user, db_local):
                 st.write(f"**Lead Type:** {l.get('lead_type','N/A')}")
                 st.write(f"**Submitted By:** {l.get('submitted_by','N/A')}")
                 st.write(f"**Timestamp:** {l.get('timestamp','N/A')}")
-                # Edit form
+
+                # --- Edit button ---
                 if st.button("✏️ Edit Lead", key=f"edit_{cid}"):
-                    # store selection in session state to show edit form below
                     st.session_state["edit_lead_cid"] = cid
                     st.session_state["edit_lead_idx"] = idx
                     try:
@@ -464,6 +538,7 @@ def activities_page(user, db_local):
                     except AttributeError:
                         st.experimental_rerun()
 
+                # --- Delete button ---
                 if st.button("🗑️ Delete Lead", key=f"del_{cid}"):
                     data_now = load_data()
                     leads_now = data_now.get("leads", [])
@@ -487,10 +562,51 @@ def activities_page(user, db_local):
                         except AttributeError:
                             st.experimental_rerun()
 
-    # If an edit was requested, show edit form
+                # --- Insurance approval controls ---
+                # Show approve buttons only for insurance leads
+                if l.get("department") == "Insurance":
+                    cur_status = l.get("status", "")
+                    # Area Manager can approve insurance_submitted -> insurance_approved_by_area_manager
+                    if user.get("role") == "area_manager" and cur_status == "insurance_submitted":
+                        if st.button("✅ Approve (Area Manager)", key=f"ins_am_approve_{cid}"):
+                            data_now = load_data()
+                            for lead in data_now.get("leads", []):
+                                if lead.get("customer_id") == cid:
+                                    lead["status"] = "insurance_approved_by_area_manager"
+                                    lead["approved_by_area_manager_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                                    lead["approved_by_area_manager"] = user.get("username")
+                                    break
+                            if save_data(data_now):
+                                st.success("✅ Insurance lead approved by Area Manager.")
+                                try:
+                                    st.rerun()
+                                except AttributeError:
+                                    st.experimental_rerun()
+
+                    # AGM can approve after area manager approval
+                    if user.get("role") == "AGM" and cur_status == "insurance_approved_by_area_manager":
+                        if st.button("✅ Approve (AGM)", key=f"ins_agm_approve_{cid}"):
+                            data_now = load_data()
+                            for lead in data_now.get("leads", []):
+                                if lead.get("customer_id") == cid:
+                                    lead["status"] = "insurance_approved_by_agm"
+                                    lead["approved_by_agm_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                                    lead["approved_by_agm"] = user.get("username")
+                                    break
+                            if save_data(data_now):
+                                st.success("✅ Insurance lead approved by AGM.")
+                                try:
+                                    st.rerun()
+                                except AttributeError:
+                                    st.experimental_rerun()
+
+                    # Optional: show who approved and when
+                    if cur_status in ("insurance_approved_by_area_manager", "insurance_approved_by_agm"):
+                        st.write(f"**Status:** {cur_status.replace('_', ' ').title()}")
+
+    # --- Edit Lead Form ---
     if st.session_state.get("edit_lead_cid"):
         cid = st.session_state.get("edit_lead_cid")
-        # find lead in db
         data_now = load_data()
         leads_now = data_now.get("leads", [])
         lead_to_edit = None
@@ -519,13 +635,11 @@ def activities_page(user, db_local):
                 e_lead_type = st.selectbox("Lead Type", ["New", "Existing"], index=0 if lead_to_edit.get("lead_type") == "New" else 1)
                 submitted = st.form_submit_button("💾 Save Changes")
                 if submitted:
-                    # permission check: branch users can only edit their own leads
                     if user.get("role") == "branch":
                         allowed_branches = user.get("assigned_branches", [])
                         if lead_to_edit.get("branch") not in allowed_branches and lead_to_edit.get("submitted_by") != user.get("username"):
                             st.error("You don't have permission to edit this lead.")
                         else:
-                            # save changes
                             leads_now[edit_index].update({
                                 "branch": e_branch,
                                 "staff_name": e_staff,
@@ -548,10 +662,7 @@ def activities_page(user, db_local):
                                     st.rerun()
                                 except AttributeError:
                                     st.experimental_rerun()
-
-
                     else:
-                        # AGM and admin can edit any lead
                         leads_now[edit_index].update({
                             "branch": e_branch,
                             "staff_name": e_staff,
@@ -673,6 +784,7 @@ def settings_page(user, db_local):
 def dashboard():
     user = st.session_state.user
     db_local = load_data()
+
     with st.sidebar:
         cols = st.columns([6, 1])
         with cols[0]:
@@ -691,6 +803,14 @@ def dashboard():
             st.session_state.page = "submit_customer"
         if st.button("📋 View Activities"):
             st.session_state.page = "activities"
+
+        # ✅ Insurance branch/department users
+        if user.get("department") == "Insurance" or (
+            user.get("role") == "branch" and user.get("department") == "Insurance"
+        ):
+            if st.button("🩺 Submit Insurance Customer"):
+                st.session_state.page = "submit_insurance"
+
         # role-based creation buttons
         if user.get("role") == "admin":
             if st.button("👑 Create AGM"):
@@ -706,6 +826,8 @@ def dashboard():
                 st.session_state.page = "settings"
         if st.button("📊 Reports"):
             st.session_state.page = "reports"
+
+    # page routing
     page = st.session_state.get("page", "submit_customer")
     if page == "submit_customer":
         submit_customer_page(user, db_local)
@@ -721,10 +843,12 @@ def dashboard():
         settings_page(user, db_local)
     elif page == "reports":
         reports_page(db_local)
+    elif page == "submit_insurance":  # ✅ new insurance page route
+        submit_insurance_page(user, db_local)
     else:
         st.info("Page not found.")
-    save_data(db_local)
 
+    save_data(db_local)
 
 # ---------------------------
 # MAIN
@@ -738,4 +862,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
